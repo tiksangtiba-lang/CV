@@ -1,5 +1,5 @@
-import { CoverLetterData, DocumentRecord, PortfolioData, UserProfile } from '../types/cvforge';
-import { DEFAULT_SECTION_ORDER } from './templates';
+import type { CoverLetterData, DocumentRecord, PortfolioData, UserProfile } from '../types/cvforge.ts';
+import { DEFAULT_SECTION_ORDER } from './templates.ts';
 
 export const EMPTY_PROFILE: UserProfile = {
   personal: {

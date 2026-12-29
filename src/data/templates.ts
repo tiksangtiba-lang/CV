@@ -1,4 +1,4 @@
-import { TemplateDefinition } from '../types/cvforge';
+import type { TemplateDefinition } from '../types/cvforge.ts';
 
 export const TEMPLATES: TemplateDefinition[] = [
   // 7 CV Templates

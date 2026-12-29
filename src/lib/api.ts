@@ -43,9 +43,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers,
   });
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await res.json().catch(() => ({}))
+    : {};
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status}).`);
+    if (data && typeof data.error === 'string' && data.error.trim()) {
+      throw new Error(data.error);
+    }
+    throw new Error(
+      res.status >= 500
+        ? `Server error (${res.status}). Pastikan server API berjalan normal dan konfigurasi environment sudah benar.`
+        : `Request failed (${res.status}).`,
+    );
   }
   return data as T;
 }

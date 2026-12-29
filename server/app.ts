@@ -559,6 +559,24 @@ export function createApiRouter() {
     }
   });
 
+  router.use((_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof (err as { status?: unknown })?.status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const fallback =
+      status === 400
+        ? 'Invalid request payload.'
+        : status === 413
+        ? 'Payload is too large. Please upload a smaller photo.'
+        : 'Internal server error. Please try again.';
+    return res.status(status).json({ error: safeErrorMessage(err, fallback) });
+  });
+
   return router;
 }
 
