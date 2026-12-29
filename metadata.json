@@ -1,0 +1,6 @@
+{
+  "name": "CVForge AI",
+  "description": "AI-powered CV, portfolio, and cover letter generator with live A4 editor, templates, PDF export, and modular Google Sheets storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

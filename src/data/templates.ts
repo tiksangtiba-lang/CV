@@ -1,0 +1,178 @@
+import { TemplateDefinition } from '../types/cvforge';
+
+export const TEMPLATES: TemplateDefinition[] = [
+  // 7 CV Templates
+  {
+    id: 'cv-modern-professional',
+    name: 'Modern Professional',
+    category: 'cv',
+    description: 'Clean navy header band with structured two-column body and crisp hierarchy.',
+    descriptionId: 'Header biru tua bersih dengan struktur dua kolom dan hierarki jelas.',
+    defaultColor: '#1e2a5a',
+    defaultFont: 'jakarta',
+    layout: 'sidebar',
+  },
+  {
+    id: 'cv-minimalist',
+    name: 'Minimalist',
+    category: 'cv',
+    description: 'Generous whitespace, quiet hairline dividers, and effortless scannability.',
+    descriptionId: 'Ruang kosong lapang, garis pemisah halus, dan mudah dipindai.',
+    defaultColor: '#0f172a',
+    defaultFont: 'dm',
+    layout: 'minimal',
+  },
+  {
+    id: 'cv-corporate',
+    name: 'Corporate',
+    category: 'cv',
+    description: 'Structured single-column alignment tailored for finance, consulting, and enterprise.',
+    descriptionId: 'Rata kolom tunggal terstruktur untuk keuangan, konsultasi, dan korporasi.',
+    defaultColor: '#1e3a5f',
+    defaultFont: 'jakarta',
+    layout: 'classic',
+  },
+  {
+    id: 'cv-executive',
+    name: 'Executive',
+    category: 'cv',
+    description: 'Editorial serif headings paired with strong summary prominence for senior leaders.',
+    descriptionId: 'Judul serif editorial dengan ringkasan menonjol untuk posisi kepemimpinan.',
+    defaultColor: '#1e293b',
+    defaultFont: 'lora',
+    layout: 'executive',
+  },
+  {
+    id: 'cv-creative',
+    name: 'Creative',
+    category: 'cv',
+    description: 'Asymmetric tinted accent column built for designers, writers, and marketers.',
+    descriptionId: 'Kolom aksen asimetris untuk desainer, penulis, dan praktisi pemasaran.',
+    defaultColor: '#4338ca',
+    defaultFont: 'jakarta',
+    layout: 'creative',
+  },
+  {
+    id: 'cv-academic',
+    name: 'Academic',
+    category: 'cv',
+    description: 'Prioritizes education, publications, research, and formal citations.',
+    descriptionId: 'Mengutamakan pendidikan, publikasi, penelitian, dan referensi formal.',
+    defaultColor: '#334155',
+    defaultFont: 'lora',
+    layout: 'academic',
+  },
+  {
+    id: 'cv-ats-friendly',
+    name: 'ATS Friendly',
+    category: 'cv',
+    description: 'Linear text-first layout with zero graphical obstruction for applicant trackers.',
+    descriptionId: 'Tata letak linear berbasis teks agar optimal dibaca sistem ATS.',
+    defaultColor: '#0f172a',
+    defaultFont: 'dm',
+    layout: 'ats',
+  },
+
+  // 5 Portfolio Templates
+  {
+    id: 'pf-personal-branding',
+    name: 'Personal Branding',
+    category: 'portfolio',
+    description: 'Editorial introduction, about story, curated projects, and direct contact.',
+    descriptionId: 'Pengenalan editorial, cerita diri, proyek pilihan, dan kontak langsung.',
+    defaultColor: '#1e2a5a',
+    defaultFont: 'jakarta',
+    layout: 'classic',
+  },
+  {
+    id: 'pf-developer',
+    name: 'Developer Portfolio',
+    category: 'portfolio',
+    description: 'Technical stack index, project cards with stack tags, and clean dark-accent hero.',
+    descriptionId: 'Daftar keahlian teknis, kartu proyek, dan tampilan hero gelap modern.',
+    defaultColor: '#0f172a',
+    defaultFont: 'mono',
+    layout: 'sidebar',
+  },
+  {
+    id: 'pf-designer',
+    name: 'Designer Portfolio',
+    category: 'portfolio',
+    description: 'Visual-forward gallery cards with balanced typography and wide whitespace.',
+    descriptionId: 'Galeri proyek berfokus visual dengan tipografi seimbang dan lapang.',
+    defaultColor: '#4338ca',
+    defaultFont: 'jakarta',
+    layout: 'creative',
+  },
+  {
+    id: 'pf-marketing',
+    name: 'Marketing Portfolio',
+    category: 'portfolio',
+    description: 'Campaign case studies, audience outcomes, and structured capability highlights.',
+    descriptionId: 'Studi kasus kampanye, hasil terukur, dan sorotan kompetensi pemasaran.',
+    defaultColor: '#3730a3',
+    defaultFont: 'dm',
+    layout: 'split',
+  },
+  {
+    id: 'pf-business',
+    name: 'Business Professional',
+    category: 'portfolio',
+    description: 'Refined executive dossier presenting leadership roles, projects, and credentials.',
+    descriptionId: 'Profil eksekutif rapi menampilkan kepemimpinan, proyek, dan kredensial.',
+    defaultColor: '#1e293b',
+    defaultFont: 'lora',
+    layout: 'executive',
+  },
+
+  // 3 Cover Letter Templates
+  {
+    id: 'cl-classic-formal',
+    name: 'Classic Formal',
+    category: 'cover_letter',
+    description: 'Traditional business letter spacing with serif typography and crisp header rule.',
+    descriptionId: 'Format surat resmi tradisional dengan tipografi serif dan garis header rapi.',
+    defaultColor: '#1e293b',
+    defaultFont: 'lora',
+    layout: 'classic',
+  },
+  {
+    id: 'cl-modern-minimal',
+    name: 'Modern Minimal',
+    category: 'cover_letter',
+    description: 'Clean contemporary correspondence aligned with modern digital resumes.',
+    descriptionId: 'Gaya surat kontemporer bersih yang selaras dengan resume modern.',
+    defaultColor: '#1e2a5a',
+    defaultFont: 'dm',
+    layout: 'minimal',
+  },
+  {
+    id: 'cl-corporate',
+    name: 'Corporate Professional',
+    category: 'cover_letter',
+    description: 'Structured letterhead layout with recipient metadata block and signature space.',
+    descriptionId: 'Tata letak kop surat terstruktur dengan blok penerima dan ruang tanda tangan.',
+    defaultColor: '#4338ca',
+    defaultFont: 'jakarta',
+    layout: 'executive',
+  },
+];
+
+export const DEFAULT_SECTION_ORDER: Record<'cv' | 'portfolio' | 'cover_letter', string[]> = {
+  cv: ['summary', 'experience', 'education', 'skills', 'projects', 'additional'],
+  portfolio: ['hero', 'about', 'skills', 'projects', 'experience', 'education', 'contact'],
+  cover_letter: ['header', 'recipient', 'body', 'signature'],
+};
+
+export const THEME_SWATCHES = [
+  { label: 'Deep Navy', value: '#1e2a5a' },
+  { label: 'Indigo', value: '#4338ca' },
+  { label: 'Slate', value: '#0f172a' },
+  { label: 'Muted Plum', value: '#4c1d95' },
+  { label: 'Ocean', value: '#0c4a6e' },
+  { label: 'Forest', value: '#14532d' },
+];
+
+export function getTemplateById(id: string): TemplateDefinition {
+  return TEMPLATES.find((t) => t.id === id) ?? TEMPLATES[0];
+}
