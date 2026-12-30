@@ -155,17 +155,24 @@ export function CreateDocumentPage() {
             setCreating(false);
             return;
           }
-          body = await api.generateCoverLetter({
-            applicantName: clForm.applicantName || contentProfile.personal.fullName || 'Applicant',
-            targetCompany: clForm.targetCompany,
-            jobPosition: clForm.jobPosition,
-            hiringManager: clForm.hiringManager,
-            jobDescription: clForm.jobDescription,
-            relevantExperience: clForm.relevantExperience,
-            keySkills: clForm.keySkills || 'Communication',
-            tone: clForm.tone,
-            language: docLang,
-          });
+          try {
+            body = await api.generateCoverLetter({
+              applicantName: clForm.applicantName || contentProfile.personal.fullName || 'Applicant',
+              targetCompany: clForm.targetCompany,
+              jobPosition: clForm.jobPosition,
+              hiringManager: clForm.hiringManager,
+              jobDescription: clForm.jobDescription,
+              relevantExperience: clForm.relevantExperience,
+              keySkills: clForm.keySkills || 'Communication',
+              tone: clForm.tone,
+              language: docLang,
+            });
+          } catch (aiErr) {
+            toast(
+              `${aiErr instanceof Error ? aiErr.message : 'AI skipped'} — draf surat lamaran kosong tetap dibuka agar bisa Anda edit.`,
+              'error',
+            );
+          }
         }
         coverLetterData = {
           ...clForm,

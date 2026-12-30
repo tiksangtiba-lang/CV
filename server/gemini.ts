@@ -1,10 +1,17 @@
 import { GoogleGenAI } from '@google/genai';
 import type { AppLanguage, CoverLetterTone, UserProfile } from '../src/types/cvforge.ts';
 
+function getGeminiApiKey(): string {
+  const raw = process.env.GEMINI_API_KEY ?? '';
+  return raw.trim().replace(/^['"]|['"]$/g, '');
+}
+
 function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getGeminiApiKey();
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in the server environment. Set it in Settings > Secrets.');
+    throw new Error(
+      'GEMINI_API_KEY belum terdeteksi di environment server. Pastikan nama secret persis GEMINI_API_KEY di Settings > Secrets, lalu restart/publish ulang aplikasi.',
+    );
   }
   return new GoogleGenAI({
     apiKey,
@@ -30,16 +37,30 @@ STRICT ACCURACY RULES:
 
 function mapGeminiError(error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error);
-  if (message.includes('PERMISSION_DENIED') || message.includes('API_KEY_INVALID') || message.includes('403')) {
-    return new Error('The AI service key is invalid or unauthorized. Please verify GEMINI_API_KEY in Settings > Secrets.');
+  const status =
+    typeof (error as { status?: unknown })?.status === 'number'
+      ? (error as { status: number }).status
+      : undefined;
+
+  if (
+    status === 403 ||
+    message.includes('PERMISSION_DENIED') ||
+    message.includes('API_KEY_INVALID') ||
+    /\b403\b/.test(message)
+  ) {
+    return new Error(
+      'API key Gemini ditolak atau belum memiliki izin. Periksa kembali nilai GEMINI_API_KEY di Settings > Secrets (tanpa spasi/tanda kutip), lalu publish ulang jika baru diperbarui.',
+    );
   }
-  if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
-    return new Error('AI quota limit reached. Please wait a moment and try again, or check billing in Settings > Secrets.');
+  if (status === 429 || message.includes('RESOURCE_EXHAUSTED') || /\b429\b/.test(message)) {
+    return new Error(
+      'Kuota layanan AI sedang penuh. Tunggu beberapa saat lalu coba lagi, atau periksa billing API key di Settings > Secrets.',
+    );
   }
-  if (message.includes('NOT_FOUND') || message.includes('404')) {
-    return new Error('The requested Gemini model endpoint could not be reached. Please verify configuration.');
+  if (status === 404 || message.includes('NOT_FOUND') || /\b404\b/.test(message)) {
+    return new Error('Endpoint model Gemini tidak ditemukan. Silakan periksa konfigurasi model.');
   }
-  return new Error(message || 'Unable to generate AI content right now.');
+  return new Error(message || 'Tidak dapat menghasilkan konten AI saat ini.');
 }
 
 export async function improveTextField(params: {
@@ -65,7 +86,7 @@ export async function improveTextField(params: {
       model: 'gemini-helium',
       system_instruction: `You are CVForge AI, a careful career document editor. ${formatLanguageDirective(params.language)}\n${ANTI_HALLUCINATION_RULES}\nReturn only the improved text with no preamble, quotes, or markdown headings.`,
       input: prompt,
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 
@@ -163,7 +184,7 @@ export async function generateCvOptimization(params: {
           required: ['summary', 'experienceUpdates', 'organizedSkills', 'atsKeywords', 'clarificationNotes'],
         },
       },
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 
@@ -211,7 +232,7 @@ export async function generateCoverLetter(params: {
           required: ['openingParagraph', 'experienceParagraph', 'alignmentParagraph', 'closingParagraph'],
         },
       },
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 
@@ -270,7 +291,7 @@ export async function generatePortfolioCopy(params: {
           required: ['headline', 'subheadline', 'aboutMe', 'availability'],
         },
       },
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
 

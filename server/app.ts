@@ -146,7 +146,7 @@ export function createApiRouter() {
       sheetsConfigured: storage.mode === 'sheets',
       sessionPersistent: isSessionSecretPersistent(),
       demoAuthEnabled: true,
-      aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      aiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim().replace(/^['"]|['"]$/g, '')),
     });
   });
 
