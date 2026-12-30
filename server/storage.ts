@@ -14,6 +14,13 @@ export interface StoredUser {
   isDemo?: boolean;
 }
 
+export interface StorageTestResult {
+  ok: boolean;
+  mode: 'sheets' | 'memory';
+  message: string;
+  sheetTabs?: string[];
+}
+
 export interface StorageAdapter {
   mode: 'sheets' | 'memory';
   findUserByEmail(email: string): Promise<StoredUser | null>;
@@ -32,6 +39,7 @@ export interface StorageAdapter {
 
   listActivity(userId: string): Promise<ActivityLog[]>;
   logActivity(entry: ActivityLog): Promise<void>;
+  testConnection(): Promise<StorageTestResult>;
 }
 
 interface PersistedLocalStore {
@@ -240,6 +248,15 @@ class LocalStorageAdapter implements StorageAdapter {
     this.activity.set(entry.userId, [entry, ...existing].slice(0, 50));
     this.persistToDisk();
   }
+
+  async testConnection(): Promise<StorageTestResult> {
+    return {
+      ok: true,
+      mode: 'memory',
+      message:
+        'Saat ini menggunakan penyimpanan lokal sementara. Atur GOOGLE_SERVICE_ACCOUNT_EMAIL, GOOGLE_PRIVATE_KEY, dan GOOGLE_SHEET_ID di Settings → Secrets agar data permanen di Google Sheets.',
+    };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +270,9 @@ class GoogleSheetsAdapter implements StorageAdapter {
   private accessToken: string | null = null;
   private tokenExp = 0;
   private initialized = false;
+  private mediaCache = new Map<string, string>();
+  private static readonly CHUNK_SIZE = 45_000;
+  private static readonly MEDIA_PREFIX = 'media:';
 
   constructor(email: string, privateKey: string, sheetId: string) {
     this.email = email;
@@ -356,6 +376,10 @@ class GoogleSheetsAdapter implements StorageAdapter {
         title: 'Activity Logs',
         headers: ['activity_id', 'user_id', 'activity_type', 'document_id', 'document_name', 'timestamp'],
       },
+      {
+        title: 'Media',
+        headers: ['media_id', 'user_id', 'chunk_index', 'chunk_data', 'updated_at'],
+      },
     ];
 
     const missing = requiredTabs.filter((t) => !existing.has(t.title));
@@ -384,8 +408,83 @@ class GoogleSheetsAdapter implements StorageAdapter {
 
   private async readRows(tab: string): Promise<string[][]> {
     await this.ensureSheets();
-    const res = await this.sheetsRequest<{ values?: string[][] }>(`/values/${encodeURIComponent(`'${tab}'!A2:Z1000`)}`);
+    const res = await this.sheetsRequest<{ values?: string[][] }>(`/values/${encodeURIComponent(`'${tab}'!A2:Z2000`)}`);
     return res.values ?? [];
+  }
+
+  private async storeMediaIfDataUrl(userId: string, mediaKey: string, value: string): Promise<string> {
+    if (!value || !value.startsWith('data:image/')) {
+      return value || '';
+    }
+    const hash = crypto.createHash('sha256').update(value).digest('hex').slice(0, 12);
+    const mediaId = `${mediaKey}-${hash}`;
+    const ref = `${GoogleSheetsAdapter.MEDIA_PREFIX}${mediaId}`;
+
+    // Skip uploading if identical hash is already cached in this instance
+    if (this.mediaCache.get(mediaId) === value) {
+      return ref;
+    }
+
+    const existingRows = await this.readRows('Media');
+    const alreadyExists = existingRows.some((r) => r[0] === mediaId && r[1] === userId);
+    if (alreadyExists) {
+      this.mediaCache.set(mediaId, value);
+      return ref;
+    }
+
+    const chunks: string[] = [];
+    for (let i = 0; i < value.length; i += GoogleSheetsAdapter.CHUNK_SIZE) {
+      chunks.push(value.slice(i, i + GoogleSheetsAdapter.CHUNK_SIZE));
+    }
+    const now = new Date().toISOString();
+    const values = chunks.map((chunk, idx) => [mediaId, userId, String(idx), chunk, now]);
+
+    await this.sheetsRequest(`/values/${encodeURIComponent("'Media'!A:E")}:append?valueInputOption=RAW`, {
+      method: 'POST',
+      body: JSON.stringify({ values }),
+    });
+    this.mediaCache.set(mediaId, value);
+    return ref;
+  }
+
+  private async resolveMediaRef(userId: string, value: string | undefined, mediaRows?: string[][]): Promise<string> {
+    if (!value || !value.startsWith(GoogleSheetsAdapter.MEDIA_PREFIX)) {
+      return value || '';
+    }
+    const mediaId = value.slice(GoogleSheetsAdapter.MEDIA_PREFIX.length);
+    const cached = this.mediaCache.get(mediaId);
+    if (cached) return cached;
+
+    const rows = mediaRows ?? (await this.readRows('Media'));
+    const matching = rows
+      .filter((r) => r[0] === mediaId && r[1] === userId)
+      .sort((a, b) => Number(a[2] || 0) - Number(b[2] || 0));
+    if (matching.length === 0) return '';
+    const joined = matching.map((r) => r[3] || '').join('');
+    this.mediaCache.set(mediaId, joined);
+    return joined;
+  }
+
+  async testConnection(): Promise<StorageTestResult> {
+    try {
+      await this.ensureSheets();
+      const meta = await this.sheetsRequest<{ sheets: Array<{ properties: { title: string } }> }>(
+        '?fields=sheets.properties.title',
+      );
+      const sheetTabs = (meta.sheets || []).map((s) => s.properties.title);
+      return {
+        ok: true,
+        mode: 'sheets',
+        message: 'Terhubung ke Google Sheets. Akun, profil, pas foto, dan dokumen tersimpan permanen.',
+        sheetTabs,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        mode: 'sheets',
+        message: err instanceof Error ? err.message : 'Gagal terhubung ke Google Sheets.',
+      };
+    }
   }
 
   async findUserByEmail(email: string): Promise<StoredUser | null> {
@@ -452,8 +551,10 @@ class GoogleSheetsAdapter implements StorageAdapter {
       const personalExtra = JSON.parse(match[2] || '{}');
       const skills = JSON.parse(match[5] || '{}');
       const certs = JSON.parse(match[7] || '[]');
+      const mergedPersonal = { ...EMPTY_PROFILE.personal, ...personalExtra.personal };
+      mergedPersonal.profilePhoto = await this.resolveMediaRef(userId, mergedPersonal.profilePhoto);
       return {
-        personal: { ...EMPTY_PROFILE.personal, ...personalExtra.personal },
+        personal: mergedPersonal,
         education: JSON.parse(match[3] || '[]'),
         experience: JSON.parse(match[4] || '[]'),
         skills: {
@@ -473,10 +574,18 @@ class GoogleSheetsAdapter implements StorageAdapter {
   async saveProfile(userId: string, profile: UserProfile): Promise<UserProfile> {
     const rows = await this.readRows('User Profiles');
     const idx = rows.findIndex((r) => r[1] === userId);
+    const storedPhotoRef = await this.storeMediaIfDataUrl(
+      userId,
+      `prof-${userId.slice(0, 12)}`,
+      profile.personal.profilePhoto,
+    );
     const values = [
       `profile-${userId}`,
       userId,
-      JSON.stringify({ personal: profile.personal, additional: profile.additional }),
+      JSON.stringify({
+        personal: { ...profile.personal, profilePhoto: storedPhotoRef },
+        additional: profile.additional,
+      }),
       JSON.stringify(profile.education),
       JSON.stringify(profile.experience),
       JSON.stringify(profile.skills),
@@ -526,17 +635,42 @@ class GoogleSheetsAdapter implements StorageAdapter {
 
   async listDocuments(userId: string): Promise<DocumentRecord[]> {
     const rows = await this.readRows('Documents');
-    return rows
+    const parsed = rows
       .filter((r) => r[1] === userId)
       .map((r) => this.parseDocRow(r))
-      .filter((d): d is DocumentRecord => d !== null)
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      .filter((d): d is DocumentRecord => d !== null);
+
+    const needsMedia = parsed.some((d) =>
+      d.content?.profile?.personal?.profilePhoto?.startsWith(GoogleSheetsAdapter.MEDIA_PREFIX),
+    );
+    const mediaRows = needsMedia ? await this.readRows('Media') : undefined;
+
+    for (const d of parsed) {
+      if (d.content?.profile?.personal?.profilePhoto?.startsWith(GoogleSheetsAdapter.MEDIA_PREFIX)) {
+        d.content.profile.personal.profilePhoto = await this.resolveMediaRef(
+          userId,
+          d.content.profile.personal.profilePhoto,
+          mediaRows,
+        );
+      }
+    }
+
+    return parsed.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }
 
   async getDocument(userId: string, docId: string): Promise<DocumentRecord | null> {
     const rows = await this.readRows('Documents');
     const match = rows.find((r) => r[0] === docId && r[1] === userId);
-    return match ? this.parseDocRow(match) : null;
+    if (!match) return null;
+    const doc = this.parseDocRow(match);
+    if (!doc) return null;
+    if (doc.content?.profile?.personal?.profilePhoto?.startsWith(GoogleSheetsAdapter.MEDIA_PREFIX)) {
+      doc.content.profile.personal.profilePhoto = await this.resolveMediaRef(
+        userId,
+        doc.content.profile.personal.profilePhoto,
+      );
+    }
+    return doc;
   }
 
   async saveDocument(doc: DocumentRecord): Promise<DocumentRecord> {
@@ -545,15 +679,37 @@ class GoogleSheetsAdapter implements StorageAdapter {
     if (idx !== -1 && rows[idx][1] !== doc.userId) {
       throw new Error('Unauthorized document access.');
     }
+
+    const storedContent = structuredClone(doc.content);
+    if (storedContent?.profile?.personal?.profilePhoto) {
+      storedContent.profile.personal.profilePhoto = await this.storeMediaIfDataUrl(
+        doc.userId,
+        `doc-${doc.id}`,
+        storedContent.profile.personal.profilePhoto,
+      );
+    }
+
+    const compactVersions = (doc.versions || []).slice(0, 3).map((v) => ({
+      ...v,
+      content: v.content?.profile?.personal?.profilePhoto
+        ? {
+            ...v.content,
+            profile: {
+              ...v.content.profile,
+              personal: { ...v.content.profile.personal, profilePhoto: '' },
+            },
+          }
+        : v.content,
+    }));
+
     const packed = JSON.stringify({
       themeColor: doc.themeColor,
       fontFamily: doc.fontFamily,
       spacing: doc.spacing,
       sectionOrder: doc.sectionOrder,
       hiddenSections: doc.hiddenSections,
-      content: doc.content,
-      // Keep the latest 3 versions compactly to respect cell size limits in Sheets
-      versions: doc.versions.slice(0, 3),
+      content: storedContent,
+      versions: compactVersions,
     });
     const values = [
       doc.id,

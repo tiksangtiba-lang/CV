@@ -1,37 +1,19 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const SECRET_FILE = path.join(DATA_DIR, '.session-secret');
+// Keep SESSION_SECRET strictly in environment (never written to local files).
+// Falls back to an in-memory random key when unset (ephemeral per process).
+const SESSION_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
+    ? process.env.SESSION_SECRET
+    : crypto.randomBytes(32).toString('hex');
 
-function loadSessionSecret(): string {
-  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
-    return process.env.SESSION_SECRET;
-  }
-  try {
-    if (fs.existsSync(SECRET_FILE)) {
-      const existing = fs.readFileSync(SECRET_FILE, 'utf8').trim();
-      if (existing.length >= 32) {
-        return existing;
-      }
-    }
-    const generated = crypto.randomBytes(32).toString('hex');
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
-    return generated;
-  } catch {
-    // Read-only serverless filesystem fallback
-    return crypto.randomBytes(32).toString('hex');
-  }
-}
+export const SESSION_COOKIE_NAME = 'cvforge_session';
+export const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const TOKEN_TTL_MS = TOKEN_TTL_SECONDS * 1000;
 
-const SESSION_SECRET = loadSessionSecret();
-
-const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+export const isSessionSecretPersistent = () =>
+  Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16);
 
 export interface TokenPayload {
   userId: string;
@@ -84,6 +66,45 @@ export function verifyAuthToken(token: string): TokenPayload | null {
     return parsed;
   } catch {
     return null;
+  }
+}
+
+export function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+export function setSessionCookie(res: Response, token: string): void {
+  const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${TOKEN_TTL_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`;
+  res.setHeader('Set-Cookie', cookie);
+}
+
+export function clearSessionCookie(res: Response): void {
+  const cookie = `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`;
+  res.setHeader('Set-Cookie', cookie);
+}
+
+export function isAllowedOrigin(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin || typeof origin !== 'string') return true;
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const host = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) || req.headers.host;
+  if (!host) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = host.split(',')[0].trim().toLowerCase();
+    return originHost === expectedHost;
+  } catch {
+    return false;
   }
 }
 

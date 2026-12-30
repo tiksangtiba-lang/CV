@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api, getAuthToken, setAuthToken } from '../lib/api';
+import { api, setAuthToken } from '../lib/api';
 import { TRANSLATIONS } from '../i18n/translations';
 import { EMPTY_PROFILE } from '../data/defaultProfile';
 import type { ActivityLog, AppLanguage, AuthUser, DocumentRecord, UserProfile } from '../types/cvforge';
@@ -13,6 +13,7 @@ export interface ToastItem {
 interface AppContextValue {
   user: AuthUser | null;
   storageMode: 'sheets' | 'memory';
+  sessionPersistent: boolean;
   aiConfigured: boolean;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
@@ -43,6 +44,7 @@ const AppContext = createContext<AppContextValue | undefined>(undefined);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [storageMode, setStorageMode] = useState<'sheets' | 'memory'>('memory');
+  const [sessionPersistent, setSessionPersistent] = useState(false);
   const [aiConfigured, setAiConfigured] = useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -63,7 +65,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [activity, setActivity] = useState<ActivityLog[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
-  const [isRestoringAuth, setIsRestoringAuth] = useState(() => Boolean(getAuthToken()));
+  const [isRestoringAuth, setIsRestoringAuth] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [printDocument, setPrintDocument] = useState<DocumentRecord | null>(null);
 
@@ -81,6 +83,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .status()
       .then((res) => {
         setStorageMode(res.storageMode);
+        setSessionPersistent(Boolean(res.sessionPersistent));
         setAiConfigured(res.aiConfigured);
       })
       .catch(() => {
@@ -152,6 +155,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setProfile(EMPTY_PROFILE);
     setDocuments([]);
     setActivity([]);
+    void api.logout().catch(() => {
+      // ignore logout cleanup errors
+    });
   }, []);
 
   const saveProfile = useCallback(
@@ -162,13 +168,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
-  // Restore saved session on reload
+  // Restore saved 7-day HttpOnly cookie session (or in-memory Bearer token) on reload
   useEffect(() => {
-    const existingToken = getAuthToken();
-    if (!existingToken) {
-      setIsRestoringAuth(false);
-      return;
-    }
     let active = true;
     api
       .me()
@@ -196,6 +197,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         storageMode,
+        sessionPersistent,
         aiConfigured,
         theme,
         toggleTheme,

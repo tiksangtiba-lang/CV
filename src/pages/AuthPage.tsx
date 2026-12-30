@@ -90,8 +90,8 @@ export function AuthPage() {
 
           <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
             {storageMode === 'sheets'
-              ? 'Storage: Connected to Google Sheets. Demo mode authentication is still not production SSO.'
-              : t('demoNotice')}
+              ? 'Penyimpanan: Terhubung ke Google Sheets (akun & CV tersimpan permanen, sesi aktif 7 hari).'
+              : 'Mode Sementara: Google Sheets belum dikonfigurasi. Akun lokal dapat terhapus saat server live restart. Buka Settings setelah masuk untuk panduan menghubungkan Google Sheets.'}
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">

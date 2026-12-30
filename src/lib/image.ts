@@ -37,8 +37,8 @@ export async function processImageFile(
       el.src = rawDataUrl;
     });
 
-    const maxW = opts.maxWidth ?? 600;
-    const maxH = opts.maxHeight ?? 800;
+    const maxW = opts.maxWidth ?? 420;
+    const maxH = opts.maxHeight ?? 560;
     const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
     const width = Math.max(1, Math.round(img.width * ratio));
     const height = Math.max(1, Math.round(img.height * ratio));
@@ -58,7 +58,7 @@ export async function processImageFile(
     if (file.type === 'image/png' && opts.keepTransparency) {
       return canvas.toDataURL('image/png');
     }
-    return canvas.toDataURL('image/jpeg', 0.88);
+    return canvas.toDataURL('image/jpeg', 0.8);
   } catch {
     return rawDataUrl;
   }

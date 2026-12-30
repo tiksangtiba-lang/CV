@@ -3,10 +3,16 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import { z } from 'zod';
 import { getStorage } from './storage.ts';
 import {
+  clearSessionCookie,
   createRateLimiter,
   hashPassword,
+  isAllowedOrigin,
   isSafeUrl,
+  isSessionSecretPersistent,
+  parseCookieValue,
   safeErrorMessage,
+  SESSION_COOKIE_NAME,
+  setSessionCookie,
   signAuthToken,
   verifyAuthToken,
   verifyPassword,
@@ -99,13 +105,27 @@ const profileSafeSchema = z.object({
 
 function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Authentication required.' });
+  const bearerToken = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  const cookieToken = !bearerToken ? parseCookieValue(req.headers.cookie, SESSION_COOKIE_NAME) : null;
+  const token = bearerToken || cookieToken || '';
+
+  if (!token) {
+    return res.status(401).json({ error: 'Sesi Anda belum aktif. Silakan masuk kembali.' });
   }
-  const token = header.slice('Bearer '.length).trim();
+
+  // Verify Origin for state-changing requests authenticated via cookie
+  if (!bearerToken && cookieToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (!isAllowedOrigin(req)) {
+      return res.status(403).json({ error: 'Permintaan lintas domain tidak diizinkan.' });
+    }
+  }
+
   const payload = verifyAuthToken(token);
   if (!payload) {
-    return res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+    if (cookieToken) clearSessionCookie(res);
+    return res.status(401).json({
+      error: 'Sesi login telah berakhir atau server baru dimulai ulang. Silakan masuk kembali.',
+    });
   }
   req.auth = payload;
   return next();
@@ -123,9 +143,25 @@ export function createApiRouter() {
     const storage = getStorage();
     res.json({
       storageMode: storage.mode,
+      sheetsConfigured: storage.mode === 'sheets',
+      sessionPersistent: isSessionSecretPersistent(),
       demoAuthEnabled: true,
       aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     });
+  });
+
+  // Authenticated Google Sheets / storage connection check
+  router.post('/storage/test', requireAuth, async (_req, res) => {
+    try {
+      const result = await getStorage().testConnection();
+      return res.json(result);
+    } catch (error) {
+      return res.status(500).json({
+        ok: false,
+        mode: getStorage().mode,
+        message: safeErrorMessage(error, 'Gagal menguji koneksi penyimpanan.'),
+      });
+    }
   });
 
   // ---------------------------------------------------------------------------
@@ -151,6 +187,7 @@ export function createApiRouter() {
         createdAt: new Date().toISOString(),
       });
       const token = signAuthToken({ userId: created.id, email: created.email });
+      setSessionCookie(res, token);
       return res.status(201).json({
         token,
         user: {
@@ -178,10 +215,13 @@ export function createApiRouter() {
       if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
         return res.status(401).json({
           error:
-            'Email atau password tidak sesuai. Jika akun dibuat sebelum penyimpanan permanen aktif, silakan daftar ulang atau gunakan Open Demo Workspace.',
+            storage.mode === 'sheets'
+              ? 'Email atau password tidak sesuai.'
+              : 'Email atau password tidak sesuai. Pada mode sementara (Google Sheets belum dikonfigurasi), akun bisa terhapus saat server restart.',
         });
       }
       const token = signAuthToken({ userId: user.id, email: user.email, isDemo: user.isDemo });
+      setSessionCookie(res, token);
       return res.json({
         token,
         user: {
@@ -214,6 +254,7 @@ export function createApiRouter() {
         });
       }
       const token = signAuthToken({ userId: demoUser.id, email: demoUser.email, isDemo: true });
+      setSessionCookie(res, token);
       return res.json({
         token,
         user: {
@@ -228,6 +269,11 @@ export function createApiRouter() {
     } catch (error) {
       return res.status(500).json({ error: safeErrorMessage(error, 'Unable to start demo session.') });
     }
+  });
+
+  router.post('/auth/logout', (_req, res) => {
+    clearSessionCookie(res);
+    return res.json({ ok: true });
   });
 
   router.post('/auth/recover', authLimiter, async (req, res) => {

@@ -33,105 +33,236 @@ export function DocumentEditorPage() {
   const navigate = useNavigate();
   const { documents, setDocuments, toast, language } = useApp();
 
-  const initialDoc = useMemo(() => documents.find((d) => d.id === id) || null, [documents, id]);
-  const [doc, setDoc] = useState<DocumentRecord | null>(initialDoc);
-  const [loading, setLoading] = useState(!initialDoc);
+  const [doc, setDocState] = useState<DocumentRecord | null>(null);
+  const [loading, setLoading] = useState(true);
   const [leftTab, setLeftTab] = useState<'content' | 'design' | 'ai'>('content');
   const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveErrorMsg, setSaveErrorMsg] = useState('');
   const [aiBusy, setAiBusy] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const skipAutosave = useRef(true);
-  const saveTimer = useRef<number | null>(null);
-  const pendingDocRef = useRef<DocumentRecord | null>(null);
+  // Revision & queue refs prevent stale server responses from ever overwriting live typing
+  const loadedDocIdRef = useRef<string | null>(null);
+  const skipEffectDocRef = useRef<DocumentRecord | null>(null);
+  const docRef = useRef<DocumentRecord | null>(null);
+  const editRevisionRef = useRef(0);
+  const savedRevisionRef = useRef(0);
+  const isSavingRef = useRef(false);
+  const queuedSaveRef = useRef(false);
+  const queuedSnapshotRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const documentsRef = useRef(documents);
+  documentsRef.current = documents;
 
+  const setDoc = setDocState;
+
+  // Hydrate strictly ONCE per document ID — never re-overwrite when global documents list updates
   useEffect(() => {
     if (!id) return;
-    if (initialDoc) {
-      setDoc(initialDoc);
+    if (loadedDocIdRef.current === id) return;
+    loadedDocIdRef.current = id;
+
+    editRevisionRef.current = 0;
+    savedRevisionRef.current = 0;
+    queuedSaveRef.current = false;
+    queuedSnapshotRef.current = false;
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    const cached = documentsRef.current.find((d) => d.id === id);
+    if (cached) {
+      const cloned = structuredClone(cached);
+      docRef.current = cloned;
+      skipEffectDocRef.current = cloned;
+      setDocState(cloned);
       setLoading(false);
+      setSaveState('saved');
       return;
     }
+
+    let active = true;
     setLoading(true);
     api
       .getDocument(id)
       .then((res) => {
-        setDoc(res.document);
-        skipAutosave.current = true;
+        if (!active) return;
+        const cloned = structuredClone(res.document);
+        docRef.current = cloned;
+        skipEffectDocRef.current = cloned;
+        setDocState(cloned);
+        setSaveState('saved');
       })
       .catch((err) => {
+        if (!active) return;
         toast(err instanceof Error ? err.message : 'Document not found.', 'error');
         navigate('/dashboard/documents');
       })
-      .finally(() => setLoading(false));
-  }, [id, initialDoc, navigate, toast]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, navigate, toast]);
 
-  const persistDocument = useCallback(
-    async (target: DocumentRecord, addSnapshot = false) => {
-      if (saveTimer.current) {
-        window.clearTimeout(saveTimer.current);
-        saveTimer.current = null;
+  const flushSave = useCallback(
+    async (opts: { addSnapshot?: boolean; notify?: boolean } = {}) => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
       }
-      pendingDocRef.current = null;
+      const current = docRef.current;
+      if (!current) return;
+
+      if (isSavingRef.current) {
+        queuedSaveRef.current = true;
+        if (opts.addSnapshot) queuedSnapshotRef.current = true;
+        return;
+      }
+
+      const targetRevision = editRevisionRef.current;
+      const shouldSnapshot = Boolean(opts.addSnapshot || queuedSnapshotRef.current);
+      queuedSaveRef.current = false;
+      queuedSnapshotRef.current = false;
+
+      if (!shouldSnapshot && !opts.notify && targetRevision <= savedRevisionRef.current) {
+        setSaveState('saved');
+        return;
+      }
+
+      isSavingRef.current = true;
       setSaveState('saving');
+      setSaveErrorMsg('');
+
       try {
-        const versions = addSnapshot
+        const snapshotVersions = shouldSnapshot
           ? [
               {
                 id: `ver-${Date.now()}`,
                 timestamp: new Date().toISOString(),
                 label: `Snapshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-                templateId: target.templateId,
-                content: structuredClone(target.content),
+                templateId: current.templateId,
+                // Keep snapshot lightweight so Google Sheets rows never exceed cell limits
+                content: {
+                  ...structuredClone(current.content),
+                  profile: {
+                    ...structuredClone(current.content.profile),
+                    personal: {
+                      ...current.content.profile.personal,
+                      profilePhoto: '',
+                    },
+                  },
+                },
               },
-              ...target.versions,
-            ].slice(0, 8)
-          : target.versions;
+              ...current.versions,
+            ].slice(0, 6)
+          : current.versions;
 
-        const res = await api.updateDocument(target.id, { ...target, versions });
+        const payload: DocumentRecord = {
+          ...current,
+          versions: snapshotVersions,
+        };
+
+        const res = await api.updateDocument(payload.id, payload);
+        savedRevisionRef.current = Math.max(savedRevisionRef.current, targetRevision);
+
+        // Update global list cleanly without ever replacing the editor's active draft
         setDocuments((prev) => prev.map((d) => (d.id === res.document.id ? res.document : d)));
-        if (addSnapshot) {
-          skipAutosave.current = true;
-          setDoc(res.document);
+
+        // If we added a snapshot, merge ONLY the versions array without touching live content
+        if (shouldSnapshot) {
+          setDocState((prev) => {
+            if (!prev || prev.id !== res.document.id) return prev;
+            const merged = { ...prev, versions: res.document.versions, updatedAt: res.document.updatedAt };
+            docRef.current = merged;
+            skipEffectDocRef.current = merged;
+            return merged;
+          });
         }
-        setSaveState('saved');
+
+        if (opts.notify) {
+          toast(
+            shouldSnapshot
+              ? language === 'id'
+                ? 'Snapshot riwayat berhasil disimpan.'
+                : 'Version snapshot saved.'
+              : language === 'id'
+              ? 'Perubahan CV berhasil disimpan.'
+              : 'Changes saved.',
+            'success',
+          );
+        }
+
+        if (editRevisionRef.current === savedRevisionRef.current && !queuedSaveRef.current) {
+          setSaveState('saved');
+        } else {
+          setSaveState('dirty');
+        }
       } catch (err) {
-        setSaveState('idle');
-        toast(err instanceof Error ? err.message : 'Auto-save failed.', 'error');
+        const msg =
+          err instanceof Error
+            ? err.message
+            : language === 'id'
+            ? 'Gagal menyimpan perubahan.'
+            : 'Auto-save failed.';
+        setSaveState('error');
+        setSaveErrorMsg(msg);
+        if (opts.notify) {
+          toast(msg, 'error');
+        }
+      } finally {
+        isSavingRef.current = false;
+        if (queuedSaveRef.current || editRevisionRef.current > savedRevisionRef.current) {
+          const nextSnap = queuedSnapshotRef.current;
+          queuedSaveRef.current = false;
+          queuedSnapshotRef.current = false;
+          if (nextSnap || editRevisionRef.current > savedRevisionRef.current) {
+            if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = window.setTimeout(() => {
+              void flushSave({ addSnapshot: nextSnap });
+            }, 350);
+          }
+        }
       }
     },
-    [setDocuments, toast],
+    [language, setDocuments, toast],
   );
 
-  // Debounced auto-save
-  useEffect(() => {
-    if (!doc) return;
-    if (skipAutosave.current) {
-      skipAutosave.current = false;
-      return;
-    }
-    pendingDocRef.current = doc;
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    setSaveState('saving');
-    saveTimer.current = window.setTimeout(() => {
-      const toSave = pendingDocRef.current;
-      pendingDocRef.current = null;
-      if (toSave) void persistDocument(toSave, false);
-    }, 600);
-    return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    };
-  }, [doc, persistDocument]);
+  // Wrapper kept for snapshot button and history actions
+  const persistDocument = useCallback(
+    async (_target: DocumentRecord, addSnapshot = false) => {
+      await flushSave({ addSnapshot, notify: true });
+    },
+    [flushSave],
+  );
 
-  // Flush any unsaved edit when leaving the editor
+  // Track user edits purely outside React state updaters and schedule debounced autosave
+  useEffect(() => {
+    if (loading || !doc) return;
+    if (skipEffectDocRef.current === doc) return;
+    docRef.current = doc;
+    editRevisionRef.current += 1;
+    setSaveErrorMsg('');
+    setSaveState((cur) => (cur === 'saving' ? 'saving' : 'dirty'));
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void flushSave();
+    }, 850);
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, [doc, flushSave, loading]);
+
+  // Flush unsaved edits when leaving the editor
   useEffect(() => {
     return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current);
-      const unsaved = pendingDocRef.current;
-      pendingDocRef.current = null;
-      if (unsaved) {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      const unsaved = docRef.current;
+      if (unsaved && editRevisionRef.current > savedRevisionRef.current) {
         void api.updateDocument(unsaved.id, unsaved).catch(() => {
           // ignore unmount flush errors
         });
@@ -139,10 +270,10 @@ export function DocumentEditorPage() {
     };
   }, []);
 
-  // Warn user if reloading/closing tab while a save request is pending
+  // Warn user if reloading/closing tab while edits are unsaved
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (pendingDocRef.current) {
+      if (isSavingRef.current || editRevisionRef.current > savedRevisionRef.current) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -154,7 +285,7 @@ export function DocumentEditorPage() {
   if (loading || !doc) {
     return (
       <div className="flex h-[calc(100vh-2rem)] items-center justify-center p-10 text-sm text-slate-500">
-        Loading editor...
+        {language === 'id' ? 'Memuat editor...' : 'Loading editor...'}
       </div>
     );
   }
@@ -405,11 +536,34 @@ export function DocumentEditorPage() {
             value={doc.name}
             onChange={(e) => setDoc({ ...doc, name: e.target.value })}
             aria-label="Document title"
-            className="min-w-0 w-48 sm:w-72 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm font-semibold text-slate-900 hover:border-slate-200 focus:border-indigo-400 focus:bg-white focus:outline-none dark:text-white dark:hover:border-slate-700 dark:focus:bg-slate-950"
+            className="min-w-0 w-40 sm:w-64 truncate rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm font-semibold text-slate-900 hover:border-slate-200 focus:border-indigo-400 focus:bg-white focus:outline-none dark:text-white dark:hover:border-slate-700 dark:focus:bg-slate-950"
           />
-          <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap shrink-0">
-            {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : ''}
-          </span>
+          {saveState === 'error' ? (
+            <button
+              type="button"
+              onClick={() => void flushSave({ notify: true })}
+              title={saveErrorMsg}
+              className="hidden lg:inline text-xs font-medium text-red-600 hover:underline whitespace-nowrap shrink-0 dark:text-red-400"
+            >
+              {language === 'id' ? 'Gagal simpan — coba lagi' : 'Save failed — retry'}
+            </button>
+          ) : (
+            <span className="hidden lg:inline text-xs text-slate-400 whitespace-nowrap shrink-0">
+              {saveState === 'saving'
+                ? language === 'id'
+                  ? 'Menyimpan...'
+                  : 'Saving...'
+                : saveState === 'dirty'
+                ? language === 'id'
+                  ? 'Belum disimpan'
+                  : 'Unsaved changes'
+                : saveState === 'saved'
+                ? language === 'id'
+                  ? 'Tersimpan'
+                  : 'Saved'
+                : ''}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -437,18 +591,28 @@ export function DocumentEditorPage() {
             size="sm"
             onClick={() => setHistoryOpen(true)}
             className="hidden sm:inline-flex"
-            title="Version history"
+            title={language === 'id' ? 'Riwayat versi' : 'Version history'}
           >
             <History className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">History</span>
+            <span className="hidden lg:inline">{language === 'id' ? 'Riwayat' : 'History'}</span>
+          </Button>
+          <Button
+            variant={saveState === 'dirty' || saveState === 'error' ? 'secondary' : 'outline'}
+            size="sm"
+            loading={saveState === 'saving'}
+            onClick={() => void flushSave({ notify: true })}
+          >
+            {saveState !== 'saving' &&
+              (saveState === 'saved' ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />)}
+            <span>{language === 'id' ? 'Simpan' : 'Save'}</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => persistDocument(doc, true)}
-            className="hidden sm:inline-flex"
+            onClick={() => void persistDocument(doc, true)}
+            className="hidden md:inline-flex"
+            title={language === 'id' ? 'Simpan cadangan versi ke riwayat' : 'Save a version snapshot'}
           >
-            {saveState === 'saved' ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
             <span>Snapshot</span>
           </Button>
           <Button size="sm" loading={exportingPdf} onClick={handleDownloadPdf}>

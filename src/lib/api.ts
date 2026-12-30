@@ -7,24 +7,11 @@ import type {
   UserProfile,
 } from '../types/cvforge';
 
-const TOKEN_STORAGE_KEY = 'cvforge_auth_token';
-
-let inMemoryToken: string | null = (() => {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-})();
+// Hold optional Bearer token in JS memory only (primary persistence is the HttpOnly 7-day cookie)
+let inMemoryToken: string | null = null;
 
 export function setAuthToken(token: string | null) {
   inMemoryToken = token;
-  try {
-    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    else localStorage.removeItem(TOKEN_STORAGE_KEY);
-  } catch {
-    // ignore storage errors
-  }
 }
 
 export function getAuthToken(): string | null {
@@ -41,6 +28,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const res = await fetch(`/api${path}`, {
     ...init,
+    credentials: 'include',
     headers,
   });
   const contentType = res.headers.get('content-type') || '';
@@ -62,7 +50,24 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   status: () =>
-    request<{ storageMode: 'sheets' | 'memory'; demoAuthEnabled: boolean; aiConfigured: boolean }>('/status'),
+    request<{
+      storageMode: 'sheets' | 'memory';
+      demoAuthEnabled: boolean;
+      aiConfigured: boolean;
+      sessionPersistent?: boolean;
+      sheetsConfigured?: boolean;
+    }>('/status'),
+
+  testStorage: () =>
+    request<{
+      ok: boolean;
+      mode: 'sheets' | 'memory';
+      message: string;
+      sheetTabs?: string[];
+    }>('/storage/test', { method: 'POST' }),
+
+  logout: () =>
+    request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   register: (payload: { fullName: string; email: string; password: string }) =>
     request<{ token: string; user: AuthUser }>('/auth/register', {
